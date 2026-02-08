@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>Magic Touch - Jeu pour Milo ✨</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body {
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Comic Sans MS', cursive, sans-serif;
+            position: relative;
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        #score {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 48px;
+            font-weight: bold;
+            color: white;
+            text-shadow: 4px 4px 8px rgba(0,0,0,0.3);
+            z-index: 1000;
+            pointer-events: none;
+        }
+
+        #celebration {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 72px;
+            font-weight: bold;
+            color: #FFD700;
+            text-shadow: 6px 6px 12px rgba(0,0,0,0.5);
+            z-index: 2000;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.3s;
+        }
+
+        #celebration.show {
+            opacity: 1;
+        }
+
+        .particle {
+            position: fixed;
+            pointer-events: none;
+            z-index: 999;
+            font-size: 32px;
+        }
+
+        #startScreen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 3000;
+        }
+
+        #startScreen h1 {
+            font-size: 64px;
+            color: white;
+            text-shadow: 6px 6px 12px rgba(0,0,0,0.3);
+            margin-bottom: 40px;
+        }
+
+        #startButton {
+            font-size: 48px;
+            padding: 30px 60px;
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+            border: none;
+            border-radius: 50px;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            transition: transform 0.2s;
+        }
+
+        #startButton:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+    <div id="startScreen">
+        <h1>✨ Magic Touch ✨</h1>
+        <button id="startButton">JOUER !</button>
+    </div>
+
+    <div id="score">0</div>
+    <div id="celebration"></div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        // Game configuration
+        const config = {
+            spawnInterval: 1500, // ms between spawns (1.5 seconds for 3-year-old)
+            objectSpeed: 1.5, // pixels per frame
+            objectSize: 120, // large targets for toddler
+            celebrationThreshold: 5 // celebrate every 5 pops
+        };
+
+        // Game objects - emoji for simple, colorful visuals
+        const magicObjects = [
+            { emoji: '⭐', sound: 'star', color: '#FFD700' },
+            { emoji: '🌟', sound: 'sparkle', color: '#FFA500' },
+            { emoji: '🎈', sound: 'balloon', color: '#FF69B4' },
+            { emoji: '🦋', sound: 'butterfly', color: '#87CEEB' },
+            { emoji: '🌈', sound: 'rainbow', color: '#FF6B9D' },
+            { emoji: '🐠', sound: 'fish', color: '#4169E1' },
+            { emoji: '🦄', sound: 'unicorn', color: '#DDA0DD' },
+            { emoji: '🌸', sound: 'flower', color: '#FFB6C1' },
+            { emoji: '🍓', sound: 'strawberry', color: '#DC143C' },
+            { emoji: '🐝', sound: 'bee', color: '#FFD700' }
+        ];
+
+        // Canvas setup
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const celebrationElement = document.getElementById('celebration');
+        const startScreen = document.getElementById('startScreen');
+        const startButton = document.getElementById('startButton');
+
+        // Resize canvas to full screen
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // Game state
+        let gameStarted = false;
+        let score = 0;
+        let objects = [];
+        let lastSpawnTime = 0;
+
+        // Audio context (Web Audio API for custom sounds later)
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+        // Simple beep sound generator
+        function playSound(frequency = 440, duration = 200, type = 'sine') {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.value = frequency;
+            oscillator.type = type;
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + duration / 1000);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + duration / 1000);
+        }
+
+        // Play sound based on object type
+        function playObjectSound(soundType) {
+            const soundMap = {
+                'star': [880, 150, 'sine'],
+                'sparkle': [1200, 200, 'sine'],
+                'balloon': [660, 300, 'square'],
+                'butterfly': [990, 180, 'triangle'],
+                'rainbow': [770, 250, 'sine'],
+                'fish': [550, 220, 'sine'],
+                'unicorn': [1100, 280, 'triangle'],
+                'flower': [850, 200, 'sine'],
+                'strawberry': [730, 190, 'square'],
+                'bee': [620, 240, 'sawtooth']
+            };
+            
+            const [freq, dur, type] = soundMap[soundType] || [440, 200, 'sine'];
+            playSound(freq, dur, type);
+        }
+
+        // Celebration sound (ascending notes)
+        function playCelebrationSound() {
+            const notes = [523, 659, 784, 1047]; // C-E-G-C chord
+            notes.forEach((freq, i) => {
+                setTimeout(() => playSound(freq, 300, 'sine'), i * 100);
+            });
+        }
+
+        // Spawn new object
+        function spawnObject() {
+            const obj = magicObjects[Math.floor(Math.random() * magicObjects.length)];
+            const x = Math.random() * (canvas.width - config.objectSize) + config.objectSize / 2;
+            
+            objects.push({
+                x: x,
+                y: canvas.height + config.objectSize,
+                emoji: obj.emoji,
+                sound: obj.sound,
+                color: obj.color,
+                rotation: Math.random() * 360,
+                rotationSpeed: (Math.random() - 0.5) * 3,
+                scale: 1,
+                active: true
+            });
+        }
+
+        // Create particle explosion
+        function createParticles(x, y, color) {
+            const particleEmojis = ['✨', '💫', '⭐', '🌟'];
+            for (let i = 0; i < 12; i++) {
+                const particle = document.createElement('div');
+                particle.className = 'particle';
+                particle.textContent = particleEmojis[Math.floor(Math.random() * particleEmojis.length)];
+                particle.style.left = x + 'px';
+                particle.style.top = y + 'px';
+                document.body.appendChild(particle);
+
+                const angle = (i / 12) * Math.PI * 2;
+                const velocity = 5 + Math.random() * 5;
+                const vx = Math.cos(angle) * velocity;
+                const vy = Math.sin(angle) * velocity;
+
+                let px = x, py = y, life = 1;
+                
+                const animateParticle = () => {
+                    px += vx;
+                    py += vy;
+                    life -= 0.02;
+                    
+                    particle.style.left = px + 'px';
+                    particle.style.top = py + 'px';
+                    particle.style.opacity = life;
+                    particle.style.transform = `scale(${life})`;
+                    
+                    if (life > 0) {
+                        requestAnimationFrame(animateParticle);
+                    } else {
+                        particle.remove();
+                    }
+                };
+                
+                animateParticle();
+            }
+        }
+
+        // Show celebration
+        function showCelebration() {
+            const messages = ['BRAVO !', 'SUPER !', 'GÉNIAL !', 'WOW !', 'CHAMPION !'];
+            celebrationElement.textContent = messages[Math.floor(Math.random() * messages.length)];
+            celebrationElement.classList.add('show');
+            
+            playCelebrationSound();
+            
+            setTimeout(() => {
+                celebrationElement.classList.remove('show');
+            }, 1500);
+        }
+
+        // Handle touch/click
+        function handleTouch(e) {
+            if (!gameStarted) return;
+            
+            e.preventDefault();
+            
+            const touch = e.touches ? e.touches[0] : e;
+            const x = touch.clientX;
+            const y = touch.clientY;
+            
+            // Check collision with objects
+            for (let i = objects.length - 1; i >= 0; i--) {
+                const obj = objects[i];
+                if (!obj.active) continue;
+                
+                const dx = x - obj.x;
+                const dy = y - obj.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                if (distance < config.objectSize / 2) {
+                    // Hit!
+                    obj.active = false;
+                    score++;
+                    scoreElement.textContent = score;
+                    
+                    playObjectSound(obj.sound);
+                    createParticles(obj.x, obj.y, obj.color);
+                    
+                    // Celebration every X pops
+                    if (score % config.celebrationThreshold === 0) {
+                        showCelebration();
+                    }
+                    
+                    objects.splice(i, 1);
+                    break;
+                }
+            }
+        }
+
+        // Game loop
+        function gameLoop(timestamp) {
+            if (!gameStarted) return;
+            
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Spawn new objects
+            if (timestamp - lastSpawnTime > config.spawnInterval) {
+                spawnObject();
+                lastSpawnTime = timestamp;
+            }
+            
+            // Update and draw objects
+            for (let i = objects.length - 1; i >= 0; i--) {
+                const obj = objects[i];
+                
+                // Move up
+                obj.y -= config.objectSpeed;
+                obj.rotation += obj.rotationSpeed;
+                
+                // Remove if off screen
+                if (obj.y < -config.objectSize) {
+                    objects.splice(i, 1);
+                    continue;
+                }
+                
+                // Draw object
+                ctx.save();
+                ctx.translate(obj.x, obj.y);
+                ctx.rotate(obj.rotation * Math.PI / 180);
+                ctx.font = `${config.objectSize}px Arial`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(obj.emoji, 0, 0);
+                ctx.restore();
+            }
+            
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start game
+        startButton.addEventListener('click', () => {
+            startScreen.style.display = 'none';
+            gameStarted = true;
+            lastSpawnTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        });
+
+        // Touch/click handlers
+        canvas.addEventListener('touchstart', handleTouch);
+        canvas.addEventListener('touchmove', handleTouch);
+        canvas.addEventListener('click', handleTouch);
+
+        // Prevent double-tap zoom on iOS
+        let lastTouchEnd = 0;
+        document.addEventListener('touchend', (e) => {
+            const now = Date.now();
+            if (now - lastTouchEnd <= 300) {
+                e.preventDefault();
+            }
+            lastTouchEnd = now;
+        }, false);
+    </script>
+</body>
+</html>
